@@ -68,9 +68,9 @@ public:
 	const IplImage *ptr () const { return m_pIplImage; }
 	int Width () const { assert (m_pIplImage); return m_pIplImage->width; }
 	int Height () const { assert (m_pIplImage); return m_pIplImage->height; }
-	cv::Size GetSize() const { 
+	CvSize GetSize() const { 
         assert (m_pIplImage); 
-        return cv::Size (m_pIplImage->width, m_pIplImage->height);
+        return cvSize (m_pIplImage->width, m_pIplImage->height);
     }
 	// 0 - top-left origin, 1 - bottom-left origin (Windows bitmaps style) 
 	int Origin () const {	assert (m_pIplImage); return m_pIplImage->origin; }

@@ -202,7 +202,7 @@ void CVisionPipeline::ComputeFaceTrackArea (CIplImage &image)
 		cvSize(65, 65));
 	
 	if (faces.size()> 0) {
-		m_faceLocation = faces[0];
+		m_faceLocation = cvRect(faces[0].x, faces[0].y, faces[0].width, faces[0].height);
 		m_faceLocationStatus = 1;
 
 		m_waitTime.Reset();

@@ -451,7 +451,7 @@ void WViacam::OnMenuOptionsClick( wxCommandEvent& event )
 void WViacam::OnIconize( wxIconizeEvent& event )
 {
 #if defined(WIN32)
-	if (event.Iconized()) {
+	if (event.IsIconized()) {
 		// Cancel current iconization and hide window.
 		Iconize (false);
 		Show(false);
@@ -598,7 +598,6 @@ void WViacam::OnToolHelpClick( wxCommandEvent& event )
 		case (wxLANGUAGE_SPANISH_GUATEMALA):
 		case (wxLANGUAGE_SPANISH_HONDURAS):
 		case (wxLANGUAGE_SPANISH_MEXICAN):
-		case (wxLANGUAGE_SPANISH_MODERN):
 		case (wxLANGUAGE_SPANISH_NICARAGUA):
 		case (wxLANGUAGE_SPANISH_PANAMA):
 		case (wxLANGUAGE_SPANISH_PARAGUAY):

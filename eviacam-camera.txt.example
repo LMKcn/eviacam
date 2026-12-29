@@ -1,0 +1,19 @@
+# Enable Viacam camera settings (optional)
+# Rename this file to eviacam-camera.txt to activate it.
+# Lines starting with # or ; are comments. Keep this file in the same folder
+# as eViacam.exe.
+
+# Requested camera capture mode. Delete or comment out this line to let the
+# program negotiate automatically: 1920x1080@60, 1280x720@60, 640x480@60,
+# 1280x720@30, 640x480@30, camera default.
+mode=1920x1080@60
+
+# Pixel format: auto (try MJPG then YUY2), MJPG, YUY2, YUYV, NV12
+fourcc=auto
+
+# Capture backend: auto (DirectShow then Media Foundation), dshow, msmf
+backend=auto
+
+# Frame size passed to the face tracking pipeline (default 320x240).
+# Normally leave this unchanged.
+output=320x240

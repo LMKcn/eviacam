@@ -22,8 +22,9 @@
 
 #ifdef WIN32
 #include "crvcamera_cv.h"
-#include "crvcamera_wdm.h"
-#define NATIVE_CAM_CLASS CCameraWDM
+// Windows community build: both the "native" and OpenCV driver ids use the
+// OpenCV 4 VideoCapture based implementation (see crvcamera_cv.cpp).
+#define NATIVE_CAM_CLASS CCameraCV
 
 #else // linux
 #include <string.h>

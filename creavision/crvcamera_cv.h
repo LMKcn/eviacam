@@ -19,6 +19,41 @@
 
 #include "crvcamera.h"
 
+#if defined(_WIN32)
+
+// Windows capture backend built on the OpenCV 4 C++ VideoCapture API.
+// It negotiates high frame rate modes (up to 1920x1080@60) and downscales
+// the captured frames to the size expected by the tracking pipeline.
+class CCameraCV : public CCamera
+{	
+public:
+	enum { MAX_CV_DEVICES= 10, MAX_DEVICE_NAME= 256 };
+	CCameraCV(int cameraId= -1, unsigned int width= 320, 
+              unsigned int height= 240, float fr= 30.0f);
+	virtual ~CCameraCV (void);
+
+protected:
+	virtual bool DoOpen();
+	virtual void DoClose();	
+	virtual IplImage *DoQueryFrame();
+
+public:
+	static int GetNumDevices();
+	static char *GetDeviceName (unsigned int id);
+
+private:
+	struct Impl;
+	Impl* m_pImpl;
+	int m_Id;
+	unsigned int m_Width, m_Height;
+	float m_FrameRate;
+	static bool g_cvInitialized;
+	static int g_numDevices;
+	static char g_deviceNames[MAX_CV_DEVICES][MAX_DEVICE_NAME];
+};
+
+#else
+
 typedef struct CvCapture CvCapture;
 
 class CCameraCV : public CCamera
@@ -48,11 +83,6 @@ private:
 	static char g_deviceNames[MAX_CV_DEVICES][50];
 };
 
-#if defined(WIN32)
-// Workround to enable capture at 30fps for some camera models
-// Should be called with administrative rights
-// Return 0 if ok, -1 if permission denied
-int VfwCamFpsWorkaround ();
 #endif
 
 #endif
