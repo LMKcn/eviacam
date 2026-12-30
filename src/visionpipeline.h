@@ -95,6 +95,7 @@ private:
 	// Face location detection
 	CvRect m_faceLocation;
 	int m_faceLocationStatus; // 0 -> not available, 1 -> available
+	int m_workingGeneration; // bumped whenever the working resolution changes
 
 	enum { NUM_CORNERS = 20 };
     std::vector<cv::Point2f> m_corners;

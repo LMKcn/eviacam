@@ -59,6 +59,18 @@ public:
 	float GetRealFrameRate () {return m_RealFrameRate; }
 
 	//
+	// Information used by the capture thread to decouple the display preview
+	// size from the (native) tracking resolution and to drive adaptive
+	// downscaling when the CPU cannot keep up with the capture frame rate.
+	//
+	virtual float GetNominalFrameRate () const { return 30.0f; }
+	virtual void GetPreviewSize (int& width, int& height) const { width= 320; height= 240; }
+	virtual bool GetAdaptiveTracking () const { return true; }
+	// Manual per-frame processing budget in milliseconds; 0 = automatic
+	// (85% of the capture frame interval at the negotiated frame rate).
+	virtual double GetProcessingBudgetMs () const { return 0.0; }
+
+	//
 	// Image flip control
 	//
 	bool GetHorizontalFlip () { return m_horizontalFlip; }

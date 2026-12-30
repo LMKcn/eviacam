@@ -142,6 +142,13 @@ void CVisionPipeline::AllocWorkingSpace (CIplImage &image)
 		retval= m_imgCurr.Create (image.Width(), image.Height(), 
 								  IPL_DEPTH_8U, "GRAY");
 		assert (retval);
+
+		// The working resolution changed (initial frame or adaptive
+		// downscaling). Pixel coordinates of the previous feature corners and
+		// of a pending face detection result are no longer valid.
+		m_corners.clear();
+		m_faceLocationStatus= 0;
+		++m_workingGeneration;
 	}
 }
 
@@ -195,12 +202,22 @@ void CVisionPipeline::ComputeFaceTrackArea (CIplImage &image)
 
 	Mat image0 = cvarrToMat(image.ptr());
 	std::vector<Rect> faces;
+	int generation= m_workingGeneration;
+
+	// Keep the minimum face size in the same proportion of the frame as in the
+	// original 320x240 pipeline (65/240). This keeps detection speed and the
+	// detection range independent from the working resolution.
+	int minFaceSize= (int)(65.0 * image.Height() / 240.0 + 0.5);
+	if (minFaceSize < 65) minFaceSize= 65;
 
 	m_faceCascade.detectMultiScale(
 		image0, faces, 1.5, 2,
 		cv::CASCADE_FIND_BIGGEST_OBJECT | cv::CASCADE_DO_CANNY_PRUNING,
-		cvSize(65, 65));
-	
+		cvSize(minFaceSize, minFaceSize));
+
+	// Throw away a result computed for a resolution that is no longer current.
+	if (generation != m_workingGeneration) return;
+
 	if (faces.size()> 0) {
 		m_faceLocation = cvRect(faces[0].x, faces[0].y, faces[0].width, faces[0].height);
 		m_faceLocationStatus = 1;
@@ -361,8 +378,16 @@ void CVisionPipeline::NewTracker(CIplImage &image, float &xVel, float &yVel)
 		dx = dx / (float) valid_corners;
 		dy = dy / (float) valid_corners;
 
-		xVel = 2.0 * dx;
-		yVel = 2.0 * -dy;
+		// The tracker works at the native camera resolution (or at an
+		// adaptively reduced one). Normalize the displacement to the original
+		// 320x240 working size so that the user's sensitivity, acceleration,
+		// smoothing and calibration settings keep the same meaning at any
+		// resolution.
+		float normX= 320.0f / (float)image.Width();
+		float normY= 240.0f / (float)image.Height();
+
+		xVel = 2.0 * dx * normX;
+		yVel = 2.0 * -dy * normY;
 	}
 	else {
 		xVel = yVel = 0;
@@ -498,6 +523,7 @@ void CVisionPipeline::SetThreadPeriod (int value)
 //
 void CVisionPipeline::InitDefaults()
 {
+	m_workingGeneration= 0;
 	m_trackFace= true;
 	m_enableWhenFaceDetected= false;
 	m_waitTime.SetWaitTimeMs(DEFAULT_FACE_DETECTION_TIMEOUT);

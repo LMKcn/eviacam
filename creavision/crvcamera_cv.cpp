@@ -19,13 +19,16 @@
 //   * Uses the OpenCV 4 C++ VideoCapture API instead of the removed legacy
 //     C API (cvCreateCameraCapture) or the unmaintained videoInput code.
 //   * Automatically negotiates a high frame rate capture mode, preferring
-//     1920x1080@60, and downscales frames for the tracking pipeline so the
-//     UI and CPU usage stay the same as in the original version.
+//     1920x1080@60. Frames are delivered at the native capture resolution;
+//     the capture thread feeds them to the tracking pipeline and downscales
+//     only the GUI preview (or the tracking frame if adaptive downscaling
+//     kicks in because the CPU cannot keep up).
 //   * Optional settings file "eviacam-camera.txt" next to eViacam.exe:
 //         mode=1920x1080@60      (force requested camera mode)
 //         fourcc=MJPG            (MJPG / YUY2 / YUYV / NV12 / auto)
 //         backend=dshow          (dshow / msmf / auto)
-//         output=320x240         (size passed to the tracking pipeline)
+//         output=320x240         (GUI preview size)
+//         adaptive=on            (auto-degrade tracking resolution under load)
 //     Environment variables EVIACAM_CAMERA_MODE, EVIACAM_CAMERA_FOURCC,
 //     EVIACAM_CAMERA_BACKEND and EVIACAM_CAMERA_OUTPUT override the file.
 /////////////////////////////////////////////////////////////////////////////
@@ -191,9 +194,11 @@ struct CameraConfig {
 	int backend;           // -1 = auto, otherwise cv::CAP_DSHOW / cv::CAP_MSMF
 	unsigned int fourcc;   // 0 = try MJPG and YUY2
 	bool hasMode;
+	bool adaptive;
+	double budgetMs;       // 0 = automatic (85% of the frame interval)
 	CaptureMode mode;
 	CameraConfig()
-		: outW(320), outH(240), hasOutput(false), backend(-1), fourcc(0), hasMode(false)
+		: outW(320), outH(240), hasOutput(false), backend(-1), fourcc(0), hasMode(false), adaptive(true), budgetMs(0.0)
 	{
 		mode.width= 0; mode.height= 0; mode.fps= 0;
 	}
@@ -228,6 +233,17 @@ static void ApplySetting(CameraConfig& cfg, const std::string& key, const std::s
 		else if (lu == "auto") cfg.backend= -1;
 		else CamLog("ignoring invalid backend setting '%s'", v.c_str());
 	}
+	else if (k == "adaptive") {
+		std::string lu= LowerCopy(v);
+		if (lu == "1" || lu == "on" || lu == "true" || lu == "yes") cfg.adaptive= true;
+		else if (lu == "0" || lu == "off" || lu == "false" || lu == "no") cfg.adaptive= false;
+		else CamLog("ignoring invalid adaptive setting '%s'", v.c_str());
+	}
+	else if (k == "budget_ms" || k == "budget") {
+		double ms= atof(v.c_str());
+		if (ms > 0.0 && ms <= 5000.0) cfg.budgetMs= ms;
+		else CamLog("ignoring invalid budget_ms setting '%s'", v.c_str());
+	}
 	else {
 		CamLog("ignoring unknown camera setting '%s'", k.c_str());
 	}
@@ -256,6 +272,8 @@ static CameraConfig LoadCameraConfig()
 	if ((env= getenv("EVIACAM_CAMERA_FOURCC")) != NULL && *env) ApplySetting(cfg, "fourcc", env);
 	if ((env= getenv("EVIACAM_CAMERA_BACKEND")) != NULL && *env) ApplySetting(cfg, "backend", env);
 	if ((env= getenv("EVIACAM_CAMERA_OUTPUT")) != NULL && *env) ApplySetting(cfg, "output", env);
+	if ((env= getenv("EVIACAM_CAMERA_ADAPTIVE")) != NULL && *env) ApplySetting(cfg, "adaptive", env);
+	if ((env= getenv("EVIACAM_CAMERA_BUDGET_MS")) != NULL && *env) ApplySetting(cfg, "budget_ms", env);
 
 	return cfg;
 }
@@ -337,9 +355,11 @@ struct CCameraCV::Impl {
 	int outW, outH;
 	int backend;
 	unsigned int fourcc;
+	bool adaptive;
+	double budgetMs;
 	CaptureMode gotMode;
 	double measuredFps;
-	Impl() : hdr(NULL), outW(320), outH(240), backend(0), fourcc(0), measuredFps(0.0)
+	Impl() : hdr(NULL), outW(320), outH(240), backend(0), fourcc(0), adaptive(true), budgetMs(0.0), measuredFps(0.0)
 	{
 		gotMode.width= 0; gotMode.height= 0; gotMode.fps= 0;
 	}
@@ -355,6 +375,11 @@ struct Attempt {
 	CaptureMode mode;
 	unsigned int fourcc;
 	bool constrained;
+	bool forced;	// mode=... given by the user: accept lower-than-requested fps
+	Attempt() : backend(0), fourcc(0), constrained(false), forced(false)
+	{
+		mode.width= 0; mode.height= 0; mode.fps= 0;
+	}
 };
 
 static bool TryAttempt(int deviceIndex, const Attempt& a,
@@ -410,6 +435,7 @@ static bool TryAttempt(int deviceIndex, const Attempt& a,
 		}
 		double minFps= (double)a.mode.fps * 0.8;
 		if (minFps < 15.0) minFps= 15.0;
+		if (a.forced && minFps > 5.0) minFps= 5.0;
 		if (measuredFps < minFps) {
 			CamLog("  %s %dx%d@%d %s rejected: measured %.1f fps",
 				BackendName(a.backend), a.mode.width, a.mode.height, a.mode.fps,
@@ -455,6 +481,8 @@ bool CCameraCV::DoOpen()
 	if (cfg.hasOutput) { outW= (int)cfg.outW; outH= (int)cfg.outH; }
 	m_pImpl->outW= outW;
 	m_pImpl->outH= outH;
+	m_pImpl->adaptive= cfg.adaptive;
+	m_pImpl->budgetMs= cfg.budgetMs;
 
 	// Modes to try, in order of preference.
 	std::vector<CaptureMode> modes;
@@ -462,9 +490,10 @@ bool CCameraCV::DoOpen()
 
 	static const CaptureMode autoModes[]= {
 		{1920, 1080, 60},
+		{1920, 1080, 30},
 		{1280,  720, 60},
-		{ 640,  480, 60},
 		{1280,  720, 30},
+		{ 640,  480, 60},
 		{ 640,  480, 30},
 		{ 320,  240, 30}
 	};
@@ -498,6 +527,9 @@ bool CCameraCV::DoOpen()
 			a.backend= backends[b];
 			a.mode= modes[m];
 			a.constrained= true;
+			// The explicitly configured mode is honoured even if the device only
+			// reaches a lower frame rate for it (e.g. 720p@10 on a USB 2.0 link).
+			a.forced= cfg.hasMode && m == 0;
 			if (cfg.fourcc != 0) {
 				a.fourcc= cfg.fourcc;
 				attempts.push_back(a);
@@ -516,7 +548,7 @@ bool CCameraCV::DoOpen()
 		attempts.push_back(a);
 	}
 
-	CamLog("device %d: negotiating capture mode (preferred 1920x1080@60), processing size %dx%d", m_Id, outW, outH);
+	CamLog("device %d: negotiating capture mode (preferred 1920x1080@60), preview size %dx%d (tracking uses native resolution, adaptive=%s)", m_Id, outW, outH, cfg.adaptive ? "on" : "off");
 
 	for (size_t i= 0; i < attempts.size(); ++i) {
 		const Attempt& a= attempts[i];
@@ -545,9 +577,9 @@ bool CCameraCV::DoOpen()
 		m_pImpl->outW= outW;
 		m_pImpl->outH= outH;
 
-		CamLog("selected: backend=%s capture=%dx%d (reported %d fps, measured %.1f fps) fourcc=%s -> processing %dx%d",
+		CamLog("selected: backend=%s capture=%dx%d (reported %d fps, measured %.1f fps) fourcc=%s -> preview %dx%d, tracking starts at native %dx%d",
 			BackendName(m_pImpl->backend), uw, uh, m_pImpl->gotMode.fps, mfps,
-			FourccName(m_pImpl->fourcc).c_str(), outW, outH);
+			FourccName(m_pImpl->fourcc).c_str(), outW, outH, uw, uh);
 		return true;
 	}
 
@@ -576,12 +608,10 @@ IplImage* CCameraCV::DoQueryFrame()
 	if (frame.channels() == 1) cv::cvtColor(frame, frame, cv::COLOR_GRAY2BGR);
 	else if (frame.channels() == 4) cv::cvtColor(frame, frame, cv::COLOR_BGRA2BGR);
 
-	if (frame.cols != p->outW || frame.rows != p->outH) {
-		cv::resize(frame, p->out, cv::Size(p->outW, p->outH), 0, 0, cv::INTER_AREA);
-	}
-	else {
-		frame.copyTo(p->out);
-	}
+	// Keep the full native camera frame here. The capture thread feeds it to
+	// the face/tracking pipeline unchanged (unless adaptive downscaling kicks
+	// in) and produces a separate small preview for the GUI.
+	p->out = frame;
 
 	if (p->hdr == NULL) {
 		p->hdr= cvCreateImageHeader(cvSize(p->outW, p->outH), IPL_DEPTH_8U, 3);
@@ -600,6 +630,28 @@ IplImage* CCameraCV::DoQueryFrame()
 	p->hdr->channelSeq[0]= 'B'; p->hdr->channelSeq[1]= 'G'; p->hdr->channelSeq[2]= 'R'; p->hdr->channelSeq[3]= 0;
 	p->hdr->colorModel[0]= 'R'; p->hdr->colorModel[1]= 'G'; p->hdr->colorModel[2]= 'B'; p->hdr->colorModel[3]= 0;
 	return p->hdr;
+}
+
+float CCameraCV::GetNominalFrameRate() const
+{
+	if (m_pImpl && m_pImpl->measuredFps > 1.0) return (float)m_pImpl->measuredFps;
+	return 30.0f;
+}
+
+void CCameraCV::GetPreviewSize(int& width, int& height) const
+{
+	if (m_pImpl) { width= m_pImpl->outW; height= m_pImpl->outH; }
+	else { width= 320; height= 240; }
+}
+
+bool CCameraCV::GetAdaptiveTracking() const
+{
+	return m_pImpl ? m_pImpl->adaptive : true;
+}
+
+double CCameraCV::GetProcessingBudgetMs() const
+{
+	return m_pImpl ? m_pImpl->budgetMs : 0.0;
 }
 
 #else // !_WIN32

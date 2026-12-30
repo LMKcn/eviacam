@@ -22,8 +22,10 @@
 #if defined(_WIN32)
 
 // Windows capture backend built on the OpenCV 4 C++ VideoCapture API.
-// It negotiates high frame rate modes (up to 1920x1080@60) and downscales
-// the captured frames to the size expected by the tracking pipeline.
+// It negotiates the best capture mode (preferring 1920x1080@60) and delivers
+// frames at the native capture resolution. The capture thread feeds those
+// frames to the tracking pipeline unchanged and only downscales the GUI
+// preview (or the tracking frame when adaptive downscaling is triggered).
 class CCameraCV : public CCamera
 {	
 public:
@@ -40,6 +42,10 @@ protected:
 public:
 	static int GetNumDevices();
 	static char *GetDeviceName (unsigned int id);
+	virtual float GetNominalFrameRate () const;
+	virtual void GetPreviewSize (int& width, int& height) const;
+	virtual bool GetAdaptiveTracking () const;
+	virtual double GetProcessingBudgetMs () const;
 
 private:
 	struct Impl;

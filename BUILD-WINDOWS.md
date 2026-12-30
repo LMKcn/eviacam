@@ -1,4 +1,4 @@
-# Building the Windows x64 community build (eviacam 2.1.4)
+# Building the Windows x64 community build (eviacam 2.1.4, r2)
 
 This document describes how the Windows x64 binary published for
 [cmauri/eviacam#45](https://github.com/cmauri/eviacam/issues/45) was built.
@@ -8,9 +8,36 @@ This document describes how the Windows x64 binary published for
 - `creavision/crvcamera_cv.cpp` / `.h`: new Windows capture backend based on the
   OpenCV 4 C++ `VideoCapture` API (DirectShow preferred, Media Foundation as
   fallback). It negotiates a high frame-rate mode (prefers 1920x1080@60,
-  tries MJPG then YUY2, measures the frame rate) and downscales captured
-  frames to the tracking size (320x240 by default). No videoInput / DirectShow
-  baseclasses are needed any more.
+  tries MJPG then YUY2, measures the frame rate) and returns the full native
+  frame; no videoInput / DirectShow baseclasses are needed any more.
+- `wxcamwindow/capturethread.cpp`: **r2** feeds the native-resolution frame to
+  the tracking pipeline, produces a separate small GUI preview (320x240 by
+  default) and measures processing time per frame. If processing stays above
+  85% of the capture frame interval for 1.2 s, the tracking resolution is
+  stepped down along a ladder (e.g. 1080 -> 900 -> 720 -> 600 -> 480 -> 360
+  -> 300 -> 240 lines) while the camera keeps its capture mode. `adaptive=off`
+  disables this and always tracks at native resolution. `budget_ms=N`
+  (or `EVIACAM_CAMERA_BUDGET_MS`) overrides the automatic 85%-of-frame-interval
+  budget with a fixed per-frame millisecond budget. Every ~2 s the capture
+  thread appends a health line to `%TEMP%\eviacam-camera.log`
+  (`[tracker] tracking WxH (native ...): avg X ms/frame, Y frames/s, budget Z
+  ms [native|reduced]`); each downscale step is logged too. A camera that only
+  delivers ~10 fps therefore gets a ~85 ms budget instead of being judged
+  against an artificial 30 fps target.
+- `creavision/crvcamera_cv.cpp`: an explicitly configured `mode=` is honoured
+  even when the device only reaches a lower frame rate (>= 5 fps) for it, so
+  e.g. `mode=1280x720@60` works on a 720p@10 link. Automatic negotiation is
+  unchanged (resolution and measured fps must both pass) and now also lists
+  1920x1080@30 / 1280x720@30 in preference order.
+- `src/visionpipeline.cpp`: displacement is normalised to the original
+  320x240 working size so sensitivity/acceleration/calibration settings keep
+  the same meaning at any working resolution; the Haar minimum face size is
+  scaled with the frame height (65/240 ratio); feature corners and pending
+  face locations are reset whenever the working resolution changes, and a
+  face detection result computed for an older resolution is discarded.
+- `creavision/crvcamera.h`: `CCamera` gained virtual `GetNominalFrameRate`,
+  `GetPreviewSize`, `GetAdaptiveTracking`, `GetProcessingBudgetMs` with
+  neutral defaults; `CCameraCV` overrides them on Windows.
 - `creavision/crvcamera_enum.cpp`: on Windows both driver ids use the new
   `CCameraCV` implementation.
 - `CMakeLists.txt`: modern CMake build for MSVC 2022 (x64) against prebuilt
@@ -44,6 +71,12 @@ cmake --build build
 ```
 
 The executable and the required runtime DLLs are placed in `build\`.
+
+> Change a header (`crvcamera.h`, `crvcamera_cv.h`, ...) after a previous build?
+> Delete `build\` and configure again. Incremental Ninja builds in this project
+> were observed not to recompile every translation unit that includes a
+> changed header; a stale object with the old `CCamera` vtable layout made
+> `CCamera::Open()` fail at startup ("Camera not detected. Aborting").
 
 ## Runtime files
 
